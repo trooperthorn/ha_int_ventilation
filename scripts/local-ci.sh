@@ -19,9 +19,13 @@ if [ -z "${GITHUB_TOKEN:-${GH_TOKEN:-}}" ] && command -v gh >/dev/null 2>&1; the
   export GITHUB_TOKEN
 fi
 
-uv run --locked --no-dev python -m compileall custom_components tests
-uv run --locked --group lint ruff check .
-uv run --locked --group typecheck ty check
-uv run --locked --group test pytest
+# The same gate as .github/workflows/test.yml and validate.yml. Run it from a
+# Python 3.14 virtual environment with requirements_test.txt installed, on
+# Linux or WSL: Home Assistant imports fcntl, so pytest cannot run on native
+# Windows. The last two steps need Docker. See docs/operations.md.
+ruff check .
+ruff format --check .
+mypy
+pytest -ra --strict-markers
 sh scripts/hacs-validate
 sh scripts/hassfest

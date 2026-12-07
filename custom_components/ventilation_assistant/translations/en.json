@@ -221,6 +221,15 @@
           "keep_open": "Keep open",
           "close": "Close"
         }
+      },
+      "indoor_dew_point": {
+        "name": "Indoor dew point"
+      },
+      "outdoor_dew_point": {
+        "name": "Outdoor dew point"
+      },
+      "global_outdoor_dew_point": {
+        "name": "Dew point"
       }
     },
     "binary_sensor": {
@@ -262,6 +271,12 @@
   "device": {
     "outdoor": {
       "name": "Outdoor"
+    }
+  },
+  "issues": {
+    "missing_source_entities": {
+      "title": "Ventilation Assistant sources are missing",
+      "description": "The entry \"{entry_title}\" reads these source entities, which no longer exist: {entities}.\n\nThe sensors that depend on them stay unavailable until you choose the current entities. An entity that was renamed while Ventilation Assistant was not running is the usual cause; renames made while it runs are followed automatically.\n\nTo fix this, open Settings > Devices & services > Ventilation Assistant, then open the entry options (or reconfigure the ventilation area) and select the current entities."
     }
   }
 }

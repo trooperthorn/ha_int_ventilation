@@ -1,0 +1,42 @@
+# Catches what breaks a HACS install or a Home Assistant load (a manifest or
+# hacs.json that HACS or hassfest rejects) before a release. Both actions run
+# floating container images (ghcr.io/hacs/action:main and
+# ghcr.io/home-assistant/hassfest), so the SHA pins freeze only the wrappers;
+# the weekly run surfaces validator changes without waiting for a push.
+name: Validate
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+  schedule:
+    - cron: "0 6 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  hacs:
+    name: HACS validation
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: hacs/action@1ebf01c408f29afcb6406bd431bc98fd8cbb15aa # main on 2026-12-06
+        with:
+          category: integration
+          # HACS reads license metadata from the default branch, so feature
+          # branches skip that check and main runs it. Topics are repository
+          # settings, not code, and this fork does not set them.
+          ignore: ${{ github.ref != 'refs/heads/main' && 'license topics' || 'topics' }}
+
+  hassfest:
+    name: hassfest
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: home-assistant/actions/hassfest@9e9565e68f5a70d874202871f4c4064d23814235 # master on 2026-12-06

@@ -1,0 +1,8 @@
+# The harness is released from Home Assistant core with core's version number
+# and pins homeassistant to that same version, so this one line fixes the core
+# release the suite runs against. Bump it together with the version guard in
+# .github/workflows/test.yml and the floor in hacs.json.
+pytest-homeassistant==2026.12.0
+pytest-cov==7.1.0
+ruff==0.16.5
+mypy==2.3.1

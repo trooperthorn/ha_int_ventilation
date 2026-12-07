@@ -6,24 +6,26 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.components.number import (
+    NumberDeviceClass,
     NumberEntity,
     NumberEntityDescription,
     NumberMode,
 )
 from homeassistant.const import (
-    PERCENTAGE,
     EntityCategory,
+    UnitOfRatio,
     UnitOfTemperature,
 )
-from homeassistant.core import HomeAssistant, callback
 
 if TYPE_CHECKING:
     from homeassistant.config_entries import ConfigEntry
+    from homeassistant.core import HomeAssistant
     from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import (
     VentilationCoordinator,
     async_update_device_options,
+    config_subentry_id_for,
     device_coordinators_for_entry,
 )
 from .const import (
@@ -35,8 +37,8 @@ from .const import (
     CONF_COMFORT_TEMP_MIN,
     CONF_GLOBAL,
     CONF_KIND,
-    DOMAIN,
 )
+from .entity import VentilationEntity
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -55,6 +57,9 @@ NUMBER_DESCRIPTIONS = (
         native_max_value=50,
         native_step=0.5,
         native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        # Stored in Celsius; the device class lets core show and accept the
+        # value in the unit system's temperature unit.
+        device_class=NumberDeviceClass.TEMPERATURE,
         mode=NumberMode.BOX,
     ),
     VentilationNumberEntityDescription(
@@ -65,6 +70,9 @@ NUMBER_DESCRIPTIONS = (
         native_max_value=50,
         native_step=0.5,
         native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        # Stored in Celsius; the device class lets core show and accept the
+        # value in the unit system's temperature unit.
+        device_class=NumberDeviceClass.TEMPERATURE,
         mode=NumberMode.BOX,
     ),
     VentilationNumberEntityDescription(
@@ -74,7 +82,7 @@ NUMBER_DESCRIPTIONS = (
         native_min_value=0,
         native_max_value=100,
         native_step=1,
-        native_unit_of_measurement=PERCENTAGE,
+        native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
         mode=NumberMode.BOX,
     ),
     VentilationNumberEntityDescription(
@@ -84,7 +92,7 @@ NUMBER_DESCRIPTIONS = (
         native_min_value=0,
         native_max_value=100,
         native_step=1,
-        native_unit_of_measurement=PERCENTAGE,
+        native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
         mode=NumberMode.BOX,
     ),
     VentilationNumberEntityDescription(
@@ -94,7 +102,7 @@ NUMBER_DESCRIPTIONS = (
         native_min_value=1,
         native_max_value=10000,
         native_step=1,
-        native_unit_of_measurement="ppm",
+        native_unit_of_measurement=UnitOfRatio.PARTS_PER_MILLION,
         mode=NumberMode.BOX,
     ),
     VentilationNumberEntityDescription(
@@ -104,7 +112,7 @@ NUMBER_DESCRIPTIONS = (
         native_min_value=1,
         native_max_value=10000,
         native_step=1,
-        native_unit_of_measurement="ppm",
+        native_unit_of_measurement=UnitOfRatio.PARTS_PER_MILLION,
         mode=NumberMode.BOX,
     ),
 )
@@ -118,26 +126,20 @@ async def async_setup_entry(
     """Set up Ventilation Assistant numbers."""
 
     for coordinator in device_coordinators_for_entry(hass, entry):
-        kwargs = (
-            {"config_subentry_id": coordinator.device_id}
-            if entry.data[CONF_KIND] == CONF_GLOBAL
-            else {}
-        )
         async_add_entities(
             (
                 VentilationNumber(entry, coordinator, description)
                 for description in NUMBER_DESCRIPTIONS
             ),
-            **kwargs,
+            config_subentry_id=config_subentry_id_for(entry, coordinator),
         )
 
 
-class VentilationNumber(NumberEntity):
+class VentilationNumber(VentilationEntity, NumberEntity):
     """A configurable Ventilation Assistant number."""
 
     entity_description: VentilationNumberEntityDescription
     _attr_entity_category = EntityCategory.CONFIG
-    _attr_has_entity_name = True
 
     def __init__(
         self,
@@ -147,29 +149,10 @@ class VentilationNumber(NumberEntity):
     ) -> None:
         """Initialize the number."""
 
+        super().__init__(coordinator, description.key)
         self._entry = entry
-        self.coordinator = coordinator
         self.entity_description = description
         self._attr_translation_key = description.translation_key
-        self._attr_unique_id = f"{coordinator.device_id}_{description.key}"
-        self._attr_device_info = {
-            "identifiers": {(DOMAIN, coordinator.device_id)},
-            "name": coordinator.device_name,
-            "manufacturer": "Ventilation Assistant",
-        }
-
-    async def async_added_to_hass(self) -> None:
-        """Subscribe to coordinator updates."""
-
-        self.async_on_remove(
-            self.coordinator.async_add_listener(self._async_coordinator_updated)
-        )
-
-    @callback
-    def _async_coordinator_updated(self) -> None:
-        """Write the latest state."""
-
-        self.async_write_ha_state()
 
     @property
     def native_value(self) -> float:

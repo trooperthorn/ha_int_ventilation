@@ -8,24 +8,30 @@ from typing import TYPE_CHECKING, Any
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
     CONF_NAME,
-    PERCENTAGE,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    UnitOfRatio,
     UnitOfTemperature,
 )
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import Event, HomeAssistant, callback
+from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.event import async_track_state_change_event
+from homeassistant.helpers.start import async_at_started
+from homeassistant.util.unit_conversion import TemperatureConverter
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Mapping
 
     from homeassistant import config_entries
-    from homeassistant.helpers.typing import StateType
+    from homeassistant.helpers.typing import ConfigType, StateType
 
 from .calculations import (
     ComfortSettings,
     absolute_humidity,
     average,
+    dew_point,
     difference,
     open_ratio,
     relative_humidity,
@@ -59,11 +65,161 @@ from .const import (
     DEFAULT_OUTDOOR_CO2,
     DOMAIN,
     GLOBAL_OUTDOOR_DEVICE_ID,
+    ISSUE_MISSING_SOURCES,
     PLATFORMS,
+    SOURCE_ENTITY_KEYS,
     Priority,
 )
 
 VentilationConfigEntry = ConfigEntry
+
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+
+
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    """Follow source entity renames for every Ventilation Assistant entry.
+
+    The listener lives for the whole run instead of per entry, because
+    rewriting an entry's options reloads it: a per-entry listener would be
+    gone for the length of that reload, and a bulk rename would lose every
+    rename that landed inside the gap.
+    """
+
+    @callback
+    def _is_rename(event_data: er.EventEntityRegistryUpdatedData) -> bool:
+        return event_data["action"] == "update" and "old_entity_id" in event_data
+
+    @callback
+    def _async_entity_renamed(event: Event[er.EventEntityRegistryUpdatedData]) -> None:
+        data = event.data
+        if data["action"] != "update" or "old_entity_id" not in data:
+            return
+        async_migrate_source_entity_id(hass, data["old_entity_id"], data["entity_id"])
+
+    hass.bus.async_listen(
+        er.EVENT_ENTITY_REGISTRY_UPDATED,
+        _async_entity_renamed,
+        event_filter=_is_rename,
+    )
+    return True
+
+
+@callback
+def async_migrate_source_entity_id(
+    hass: HomeAssistant, old_entity_id: str, new_entity_id: str
+) -> None:
+    """Rewrite one renamed source entity ID in every stored entry and subentry.
+
+    Entries keep source entities as entity IDs, the same form the entity
+    selector returns and that the options form shows, so the stored options
+    stay readable and stay compatible with upstream. The cost of that choice
+    is this function: a rename in the entity registry has to be copied into
+    the stored options, or the source silently stops resolving.
+    """
+
+    for entry in hass.config_entries.async_entries(DOMAIN):
+        if (
+            options := _renamed_sources(entry.options, old_entity_id, new_entity_id)
+        ) is not None:
+            hass.config_entries.async_update_entry(entry, options=options)
+        for subentry in list(entry.subentries.values()):
+            if (
+                data := _renamed_sources(subentry.data, old_entity_id, new_entity_id)
+            ) is not None:
+                hass.config_entries.async_update_subentry(entry, subentry, data=data)
+
+
+def _renamed_sources(
+    stored: Mapping[str, Any], old_entity_id: str, new_entity_id: str
+) -> dict[str, Any] | None:
+    """Return stored options with the entity ID replaced, or None if unused."""
+
+    changed = False
+    updated = dict(stored)
+    for key in SOURCE_ENTITY_KEYS:
+        entity_ids = _entity_ids(stored.get(key))
+        if old_entity_id not in entity_ids:
+            continue
+        renamed: list[str] = []
+        for entity_id in entity_ids:
+            replacement = new_entity_id if entity_id == old_entity_id else entity_id
+            if replacement not in renamed:
+                renamed.append(replacement)
+        updated[key] = renamed
+        changed = True
+    return updated if changed else None
+
+
+def configured_source_entity_ids(entry: VentilationConfigEntry) -> set[str]:
+    """Return every source entity ID an entry and its subentries reference."""
+
+    sources = {
+        entity_id
+        for key in SOURCE_ENTITY_KEYS
+        for entity_id in _entity_ids(entry.options.get(key))
+    }
+    for subentry in entry.subentries.values():
+        sources.update(
+            entity_id
+            for key in SOURCE_ENTITY_KEYS
+            for entity_id in _entity_ids(subentry.data.get(key))
+        )
+    return sources
+
+
+@callback
+def async_check_missing_sources(
+    hass: HomeAssistant, entry: VentilationConfigEntry
+) -> None:
+    """Raise or clear the repair issue for configured sources that do not exist.
+
+    A source counts as missing when neither the entity registry nor the state
+    machine knows its entity ID. That is what a rename made while this
+    integration was not loaded leaves behind: the sensors that read it go
+    unavailable, and without this issue nothing says why.
+    """
+
+    ent_reg = er.async_get(hass)
+    missing = sorted(
+        entity_id
+        for entity_id in configured_source_entity_ids(entry)
+        if ent_reg.async_get(entity_id) is None and hass.states.get(entity_id) is None
+    )
+    issue_id = f"{ISSUE_MISSING_SOURCES}_{entry.entry_id}"
+    if not missing:
+        ir.async_delete_issue(hass, DOMAIN, issue_id)
+        return
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        issue_id,
+        config_entry_id=entry.entry_id,
+        is_fixable=False,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key=ISSUE_MISSING_SOURCES,
+        translation_placeholders={
+            "entry_title": entry.title,
+            "entities": ", ".join(missing),
+        },
+    )
+
+
+@callback
+def _async_schedule_missing_source_check(
+    hass: HomeAssistant, entry: VentilationConfigEntry
+) -> None:
+    """Check for missing sources once Home Assistant has finished starting.
+
+    Waiting for the started event matters for sources without a unique ID,
+    such as YAML template sensors: they exist only in the state machine, and
+    only after their own integration has set up.
+    """
+
+    @callback
+    def _check(hass: HomeAssistant) -> None:
+        async_check_missing_sources(hass, entry)
+
+    entry.async_on_unload(async_at_started(hass, _check))
 
 
 async def async_migrate_entry(
@@ -129,6 +285,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: VentilationConfigEntry) 
             await coordinator.async_setup()
         await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
         entry.async_on_unload(entry.add_update_listener(_async_update_listener))
+        _async_schedule_missing_source_check(hass, entry)
         return True
 
     coordinator = VentilationCoordinator.from_entry(hass, entry)
@@ -136,6 +293,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: VentilationConfigEntry) 
     await coordinator.async_setup()
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))
+    _async_schedule_missing_source_check(hass, entry)
     return True
 
 
@@ -157,9 +315,17 @@ async def async_unload_entry(
 
     unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unload_ok:
-        coordinator: VentilationCoordinator = hass.data[DOMAIN].pop(entry.entry_id)
-        coordinator.async_unload()
+        area_coordinator: VentilationCoordinator = hass.data[DOMAIN].pop(entry.entry_id)
+        area_coordinator.async_unload()
     return unload_ok
+
+
+async def async_remove_entry(
+    hass: HomeAssistant, entry: VentilationConfigEntry
+) -> None:
+    """Drop the missing-source repair issue of a removed entry."""
+
+    ir.async_delete_issue(hass, DOMAIN, f"{ISSUE_MISSING_SOURCES}_{entry.entry_id}")
 
 
 async def _async_update_listener(
@@ -183,6 +349,23 @@ def coordinators_for_entry(
     if isinstance(coordinators, list):
         return coordinators
     return [coordinators]
+
+
+def config_subentry_id_for(
+    entry: VentilationConfigEntry, coordinator: VentilationCoordinator
+) -> str | None:
+    """Return the subentry an area's entities belong to, None for the rest.
+
+    Areas created under the global entry are subentries whose ID is the
+    coordinator's device ID; the global outdoor device and legacy area entries
+    belong to the entry itself.
+    """
+
+    if entry.data[CONF_KIND] == CONF_GLOBAL and not isinstance(
+        coordinator, GlobalOutdoorCoordinator
+    ):
+        return coordinator.device_id
+    return None
 
 
 def device_coordinators_for_entry(
@@ -265,6 +448,8 @@ class VentilationSnapshot:
     outdoor_rh: float | None
     outdoor_co2: int | None
     outdoor_absolute_humidity: float | None
+    indoor_dew_point: float | None
+    outdoor_dew_point: float | None
     any_open: bool | None
     open_percentage: float | None
     temperature_advice: str | None
@@ -421,7 +606,7 @@ class VentilationCoordinator:
             self._numeric_states(CONF_INDOOR_TEMP_ENTITIES, "temperature")
         )
         indoor_rh = average(
-            self._numeric_states(CONF_INDOOR_HUMIDITY_ENTITIES, PERCENTAGE)
+            self._numeric_states(CONF_INDOOR_HUMIDITY_ENTITIES, UnitOfRatio.PERCENTAGE)
         )
         indoor_co2 = _co2_average(self._numeric_states(CONF_INDOOR_CO2_ENTITIES, "ppm"))
         outdoor_temp = self._outdoor_temp()
@@ -464,6 +649,8 @@ class VentilationCoordinator:
             outdoor_rh=outdoor_rh,
             outdoor_co2=outdoor_co2,
             outdoor_absolute_humidity=outdoor_ah,
+            indoor_dew_point=dew_point(indoor_temp, indoor_rh),
+            outdoor_dew_point=self._outdoor_dew_point(outdoor_temp, outdoor_rh),
             any_open=any_open,
             open_percentage=open_ratio(open_count, total_count),
             temperature_advice=(
@@ -555,7 +742,7 @@ class VentilationCoordinator:
         if value is None:
             return None
         if expected_unit == "temperature":
-            value = _temperature_to_celsius(
+            return _temperature_to_celsius(
                 value, state.attributes.get("unit_of_measurement")
             )
         return value
@@ -571,7 +758,9 @@ class VentilationCoordinator:
     def _outdoor_rh(self) -> float | None:
         if _entity_ids(self.config.options.get(CONF_OUTDOOR_HUMIDITY_ENTITIES)):
             return average(
-                self._numeric_states(CONF_OUTDOOR_HUMIDITY_ENTITIES, PERCENTAGE)
+                self._numeric_states(
+                    CONF_OUTDOOR_HUMIDITY_ENTITIES, UnitOfRatio.PERCENTAGE
+                )
             )
         global_snapshot = self._global_outdoor_snapshot()
         return global_snapshot.outdoor_rh if global_snapshot is not None else None
@@ -595,6 +784,20 @@ class VentilationCoordinator:
                 else None
             )
         return absolute_humidity(outdoor_temp, outdoor_rh)
+
+    def _outdoor_dew_point(
+        self, outdoor_temp: float | None, outdoor_rh: float | None
+    ) -> float | None:
+        if not _entity_ids(
+            self.config.options.get(CONF_OUTDOOR_TEMP_ENTITIES)
+        ) and not _entity_ids(self.config.options.get(CONF_OUTDOOR_HUMIDITY_ENTITIES)):
+            global_snapshot = self._global_outdoor_snapshot()
+            return (
+                global_snapshot.outdoor_dew_point
+                if global_snapshot is not None
+                else None
+            )
+        return dew_point(outdoor_temp, outdoor_rh)
 
     def _uses_global_outdoor(self) -> bool:
         return (
@@ -670,7 +873,7 @@ class GlobalOutdoorCoordinator(VentilationCoordinator):
             self._numeric_states(CONF_OUTDOOR_TEMP_ENTITIES, "temperature")
         )
         outdoor_rh = average(
-            self._numeric_states(CONF_OUTDOOR_HUMIDITY_ENTITIES, PERCENTAGE)
+            self._numeric_states(CONF_OUTDOOR_HUMIDITY_ENTITIES, UnitOfRatio.PERCENTAGE)
         )
         configured_co2 = _entity_ids(self.config.options.get(CONF_OUTDOOR_CO2_ENTITIES))
         outdoor_co2 = (
@@ -693,6 +896,8 @@ class GlobalOutdoorCoordinator(VentilationCoordinator):
             outdoor_rh=outdoor_rh,
             outdoor_co2=outdoor_co2,
             outdoor_absolute_humidity=absolute_humidity(outdoor_temp, outdoor_rh),
+            indoor_dew_point=None,
+            outdoor_dew_point=dew_point(outdoor_temp, outdoor_rh),
             any_open=None,
             open_percentage=None,
             temperature_advice=None,
@@ -708,7 +913,7 @@ def _state_float(value: StateType) -> float | None:
 
     try:
         return float(value)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return None
 
 
@@ -725,10 +930,22 @@ def _integer_difference(left: int | None, right: int | None) -> int | None:
     return left - right if left is not None and right is not None else None
 
 
-def _temperature_to_celsius(value: float, unit: str | None) -> float:
-    if unit == UnitOfTemperature.FAHRENHEIT:
-        return round((value - 32) * 5 / 9, 2)
-    return value
+def _temperature_to_celsius(value: float, unit: str | None) -> float | None:
+    """Return a source temperature in Celsius, the unit all math runs in.
+
+    A source without a unit is taken as Celsius, as upstream always did. A
+    source whose unit is not a temperature unit is dropped rather than guessed
+    at, so a misconfigured source makes the result unavailable instead of
+    wrong.
+    """
+
+    if unit is None or unit == UnitOfTemperature.CELSIUS:
+        return value
+    if unit not in TemperatureConverter.VALID_UNITS:
+        return None
+    return round(
+        TemperatureConverter.convert(value, unit, UnitOfTemperature.CELSIUS), 2
+    )
 
 
 def _entity_ids(value: Any) -> list[str]:

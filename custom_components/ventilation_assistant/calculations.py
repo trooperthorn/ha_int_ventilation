@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from math import exp
+from math import exp, log
 from statistics import fmean
 
 from .const import Advice, Priority
@@ -47,6 +47,21 @@ def absolute_humidity(
         return None
     saturation_hpa = 6.112 * exp((17.67 * temp_c) / (temp_c + 243.5))
     return round((saturation_hpa * relative_humidity * 2.1674) / (273.15 + temp_c), 2)
+
+
+def dew_point(temp_c: float | None, relative_humidity: float | None) -> float | None:
+    """Calculate the dew point in C from temperature in C and RH in percent.
+
+    Uses the same Magnus coefficients as absolute_humidity, so the two values
+    agree with each other. The dew point is undefined at 0 percent RH.
+    """
+
+    if temp_c is None or relative_humidity is None or relative_humidity <= 0:
+        return None
+    gamma = log(min(relative_humidity, 100.0) / 100) + (17.67 * temp_c) / (
+        temp_c + 243.5
+    )
+    return round((243.5 * gamma) / (17.67 - gamma), 2)
 
 
 def relative_humidity(

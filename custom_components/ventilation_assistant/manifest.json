@@ -1,12 +1,13 @@
 {
   "domain": "ventilation_assistant",
   "name": "Ventilation Assistant",
-  "codeowners": [],
+  "categories": ["helpers.calculate_value", "climate.fans_ventilation"],
+  "codeowners": ["@trooperthorn"],
   "config_flow": true,
-  "documentation": "https://github.com/derabbink/ha_hacs_ventilation_assistant",
+  "documentation": "https://github.com/trooperthorn/ha_int_ventilation",
   "integration_type": "device",
-  "iot_class": "local_polling",
-  "issue_tracker": "https://github.com/derabbink/ha_hacs_ventilation_assistant/issues",
+  "iot_class": "calculated",
+  "issue_tracker": "https://github.com/trooperthorn/ha_int_ventilation/issues",
   "requirements": [],
-  "version": "1.2.0"
+  "version": "2026.12.06.1"
 }

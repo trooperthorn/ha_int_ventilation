@@ -221,6 +221,15 @@
           "keep_open": "Geöffnet lassen",
           "close": "Schließen"
         }
+      },
+      "indoor_dew_point": {
+        "name": "Taupunkt innen"
+      },
+      "outdoor_dew_point": {
+        "name": "Taupunkt außen"
+      },
+      "global_outdoor_dew_point": {
+        "name": "Taupunkt"
       }
     },
     "binary_sensor": {
@@ -262,6 +271,12 @@
   "device": {
     "outdoor": {
       "name": "Außen"
+    }
+  },
+  "issues": {
+    "missing_source_entities": {
+      "title": "Ventilation Assistant: Quellen fehlen",
+      "description": "Der Eintrag \"{entry_title}\" liest diese Quell-Entitäten, die nicht mehr existieren: {entities}.\n\nDie davon abhängigen Sensoren bleiben nicht verfügbar, bis du die aktuellen Entitäten auswählst. Meist wurde eine Entität umbenannt, während Ventilation Assistant nicht lief; Umbenennungen während des Betriebs werden automatisch übernommen.\n\nZur Behebung öffne Einstellungen > Geräte & Dienste > Ventilation Assistant, dann die Optionen des Eintrags (oder die Neukonfiguration des Lüftungsbereichs), und wähle die aktuellen Entitäten aus."
     }
   }
 }

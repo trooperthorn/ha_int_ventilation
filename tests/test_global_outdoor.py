@@ -4,7 +4,6 @@ import importlib
 import sys
 import types
 import unittest
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
 
@@ -13,101 +12,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 
-def _install_homeassistant_stubs() -> None:
-    homeassistant = types.ModuleType("homeassistant")
-    homeassistant.__dict__["__version__"] = "test"
-    sys.modules["homeassistant"] = homeassistant
-
-    config_entries = types.ModuleType("homeassistant.config_entries")
-    config_entries.__dict__.update(
-        {
-            "ConfigEntry": type("ConfigEntry", (), {}),
-            "ConfigSubentry": type("ConfigSubentry", (), {}),
-        }
-    )
-    sys.modules["homeassistant.config_entries"] = config_entries
-    homeassistant.__dict__["config_entries"] = config_entries
-
-    const = types.ModuleType("homeassistant.const")
-    const.__dict__.update(
-        {
-            "CONF_NAME": "name",
-            "PERCENTAGE": "%",
-            "STATE_UNAVAILABLE": "unavailable",
-            "STATE_UNKNOWN": "unknown",
-            "UnitOfTemperature": types.SimpleNamespace(CELSIUS="°C", FAHRENHEIT="°F"),
-            "UnitOfConcentration": types.SimpleNamespace(PARTS_PER_MILLION="ppm"),
-        }
-    )
-    sys.modules["homeassistant.const"] = const
-
-    core = types.ModuleType("homeassistant.core")
-    core.__dict__.update(
-        {
-            "HomeAssistant": type("HomeAssistant", (), {}),
-            "callback": lambda func: func,
-        }
-    )
-    sys.modules["homeassistant.core"] = core
-
-    helpers = types.ModuleType("homeassistant.helpers")
-    event = types.ModuleType("homeassistant.helpers.event")
-    event.__dict__["async_track_state_change_event"] = lambda *args, **kwargs: (
-        lambda: None
-    )
-    ha_typing = types.ModuleType("homeassistant.helpers.typing")
-    ha_typing.__dict__["StateType"] = Any
-    entity_platform = types.ModuleType("homeassistant.helpers.entity_platform")
-    entity_platform.__dict__["AddConfigEntryEntitiesCallback"] = Any
-    sys.modules["homeassistant.helpers"] = helpers
-    sys.modules["homeassistant.helpers.event"] = event
-    sys.modules["homeassistant.helpers.typing"] = ha_typing
-    sys.modules["homeassistant.helpers.entity_platform"] = entity_platform
-
-    components = types.ModuleType("homeassistant.components")
-    sensor = types.ModuleType("homeassistant.components.sensor")
-
-    @dataclass(frozen=True, kw_only=True)
-    class SensorEntityDescription:
-        key: str
-        translation_key: str | None = None
-        native_unit_of_measurement: str | None = None
-        device_class: str | None = None
-        state_class: str | None = None
-        options: list[str] | None = None
-
-    sensor.__dict__.update(
-        {
-            "SensorDeviceClass": types.SimpleNamespace(
-                TEMPERATURE="temperature",
-                HUMIDITY="humidity",
-                CO2="carbon_dioxide",
-                ENUM="enum",
-            ),
-            "SensorEntity": type("SensorEntity", (), {}),
-            "SensorEntityDescription": SensorEntityDescription,
-            "SensorStateClass": types.SimpleNamespace(MEASUREMENT="measurement"),
-        }
-    )
-    sys.modules["homeassistant.components"] = components
-    sys.modules["homeassistant.components.sensor"] = sensor
-
-    binary_sensor = types.ModuleType("homeassistant.components.binary_sensor")
-    binary_sensor.__dict__.update(
-        {
-            "BinarySensorDeviceClass": types.SimpleNamespace(OPENING="opening"),
-            "BinarySensorEntity": type("BinarySensorEntity", (), {}),
-        }
-    )
-    sys.modules["homeassistant.components.binary_sensor"] = binary_sensor
-
-
 def _load_integration_modules() -> tuple[Any, Any]:
-    _install_homeassistant_stubs()
-    for module_name in list(sys.modules):
-        if module_name.startswith("custom_components.ventilation_assistant"):
-            del sys.modules[module_name]
-
     integration = cast(
         "Any", importlib.import_module("custom_components.ventilation_assistant")
     )
@@ -118,11 +23,6 @@ def _load_integration_modules() -> tuple[Any, Any]:
 
 
 def _load_binary_sensor_modules() -> tuple[Any, Any, Any]:
-    _install_homeassistant_stubs()
-    for module_name in list(sys.modules):
-        if module_name.startswith("custom_components.ventilation_assistant"):
-            del sys.modules[module_name]
-
     integration = cast(
         "Any", importlib.import_module("custom_components.ventilation_assistant")
     )
@@ -501,6 +401,7 @@ class GlobalOutdoorTests(unittest.TestCase):
                 "sensor.ventilation_assistant_global_outdoor_humidity",
                 "sensor.ventilation_assistant_global_outdoor_carbon_dioxide",
                 "sensor.ventilation_assistant_global_absolute_outdoor_humidity",
+                "sensor.ventilation_assistant_global_outdoor_dew_point",
             ],
         )
 

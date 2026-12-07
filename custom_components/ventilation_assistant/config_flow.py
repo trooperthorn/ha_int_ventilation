@@ -4,11 +4,12 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-import voluptuous as vol
+import probatio as vol
 from homeassistant import config_entries
-from homeassistant.const import CONF_NAME
-from homeassistant.core import callback
+from homeassistant.const import CONF_NAME, UnitOfTemperature
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import selector
+from homeassistant.util.unit_conversion import TemperatureConverter
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -70,18 +71,21 @@ class VentilationAssistantConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             if not _co2_bounds_valid(user_input):
                 return self.async_show_form(
                     step_id="global",
-                    data_schema=_global_schema(user_input),
+                    data_schema=_global_schema(
+                        _stored_temperatures(user_input, _temperature_unit(self.hass)),
+                        _temperature_unit(self.hass),
+                    ),
                     errors={"base": "invalid_co2_range"},
                 )
             return self.async_create_entry(
                 title="Ventilation Assistant",
                 data={CONF_KIND: CONF_GLOBAL},
-                options=_global_options(user_input),
+                options=_global_options(user_input, _temperature_unit(self.hass)),
             )
 
         return self.async_show_form(
             step_id="global",
-            data_schema=_global_schema(),
+            data_schema=_global_schema(None, _temperature_unit(self.hass)),
         )
 
     @staticmethod
@@ -90,7 +94,7 @@ class VentilationAssistantConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     ) -> config_entries.OptionsFlow:
         """Return the options flow."""
 
-        return VentilationAssistantOptionsFlow(config_entry)
+        return VentilationAssistantOptionsFlow()
 
     @classmethod
     @callback
@@ -107,28 +111,22 @@ class VentilationAssistantConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 class VentilationAssistantOptionsFlow(config_entries.OptionsFlow):
     """Handle options for Ventilation Assistant entries."""
 
-    def __init__(self, config_entry: config_entries.ConfigEntry) -> None:
-        """Initialize options flow."""
-
-        self._config_entry = config_entry
-
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> config_entries.ConfigFlowResult:
         """Edit global defaults or one virtual device."""
 
-        kind = self._config_entry.data[CONF_KIND]
+        entry = self.config_entry
+        kind = entry.data[CONF_KIND]
+        unit = _temperature_unit(self.hass)
         if user_input is not None:
-            fallback = (
-                self._config_entry.options
-                if kind == CONF_GLOBAL
-                else _default_co2_bounds()
-            )
+            fallback = entry.options if kind == CONF_GLOBAL else _default_co2_bounds()
             if not _co2_bounds_valid(user_input, fallback):
+                stored = _stored_temperatures(user_input, unit)
                 schema = (
-                    _global_schema(user_input)
+                    _global_schema(stored, unit)
                     if kind == CONF_GLOBAL
-                    else _device_schema(user_input)
+                    else _device_schema(stored, unit)
                 )
                 return self.async_show_form(
                     step_id="init",
@@ -136,25 +134,26 @@ class VentilationAssistantOptionsFlow(config_entries.OptionsFlow):
                     errors={"base": "invalid_co2_range"},
                 )
             options = (
-                _global_options(user_input)
+                _global_options(user_input, unit)
                 if kind == CONF_GLOBAL
-                else _device_options(user_input)
+                else _device_options(user_input, unit)
             )
             return self.async_create_entry(title="", data=options)
 
         if kind == CONF_GLOBAL:
             return self.async_show_form(
                 step_id="init",
-                data_schema=_global_schema(self._config_entry.options),
+                data_schema=_global_schema(entry.options, unit),
             )
 
         return self.async_show_form(
             step_id="init",
             data_schema=_device_schema(
                 {
-                    **self._config_entry.options,
-                    CONF_NAME: self._config_entry.data[CONF_NAME],
-                }
+                    **entry.options,
+                    CONF_NAME: entry.data[CONF_NAME],
+                },
+                unit,
             ),
         )
 
@@ -167,6 +166,7 @@ class VentilationDeviceSubentryFlow(config_entries.ConfigSubentryFlow):
     ) -> config_entries.SubentryFlowResult:
         """Create one virtual ventilation device."""
 
+        unit = _temperature_unit(self.hass)
         if user_input is not None:
             name = user_input[CONF_NAME]
             if self._name_exists(name):
@@ -175,18 +175,20 @@ class VentilationDeviceSubentryFlow(config_entries.ConfigSubentryFlow):
             if not _co2_bounds_valid(user_input, self._get_entry().options):
                 return self.async_show_form(
                     step_id="user",
-                    data_schema=_device_schema(user_input),
+                    data_schema=_device_schema(
+                        _stored_temperatures(user_input, unit), unit
+                    ),
                     errors={"base": "invalid_co2_range"},
                 )
 
             return self.async_create_entry(
                 title=name,
-                data=_device_options(user_input),
+                data=_device_options(user_input, unit),
             )
 
         return self.async_show_form(
             step_id="user",
-            data_schema=_device_schema(),
+            data_schema=_device_schema(None, unit),
         )
 
     async def async_step_reconfigure(
@@ -195,17 +197,20 @@ class VentilationDeviceSubentryFlow(config_entries.ConfigSubentryFlow):
         """Reconfigure one virtual ventilation device."""
 
         subentry = self._get_reconfigure_subentry()
+        unit = _temperature_unit(self.hass)
         if user_input is not None:
             if not _co2_bounds_valid(user_input, self._get_entry().options):
                 return self.async_show_form(
                     step_id="reconfigure",
-                    data_schema=_device_schema(user_input),
+                    data_schema=_device_schema(
+                        _stored_temperatures(user_input, unit), unit
+                    ),
                     errors={"base": "invalid_co2_range"},
                 )
             return self.async_update_and_abort(
                 self._get_entry(),
                 subentry,
-                data=_device_options(user_input),
+                data=_device_options(user_input, unit),
                 title=subentry.title,
             )
 
@@ -215,7 +220,8 @@ class VentilationDeviceSubentryFlow(config_entries.ConfigSubentryFlow):
                 {
                     **subentry.data,
                     CONF_NAME: subentry.title,
-                }
+                },
+                unit,
             ),
         )
 
@@ -228,7 +234,12 @@ class VentilationDeviceSubentryFlow(config_entries.ConfigSubentryFlow):
         )
 
 
-def _global_schema(defaults: Mapping[str, Any] | None = None) -> vol.Schema:
+def _global_schema(
+    defaults: Mapping[str, Any] | None = None,
+    unit: str = UnitOfTemperature.CELSIUS,
+) -> vol.Schema:
+    """Return the global form; defaults are stored values, in Celsius."""
+
     defaults = defaults or {}
     return vol.Schema(
         {
@@ -246,12 +257,16 @@ def _global_schema(defaults: Mapping[str, Any] | None = None) -> vol.Schema:
             ): _entity_selector("sensor", "carbon_dioxide"),
             vol.Required(
                 CONF_COMFORT_TEMP_MIN,
-                default=defaults.get(CONF_COMFORT_TEMP_MIN, DEFAULT_COMFORT_TEMP_MIN),
-            ): _temperature_number_selector(),
+                default=_celsius_to_display(
+                    defaults.get(CONF_COMFORT_TEMP_MIN, DEFAULT_COMFORT_TEMP_MIN), unit
+                ),
+            ): _temperature_number_selector(unit),
             vol.Required(
                 CONF_COMFORT_TEMP_MAX,
-                default=defaults.get(CONF_COMFORT_TEMP_MAX, DEFAULT_COMFORT_TEMP_MAX),
-            ): _temperature_number_selector(),
+                default=_celsius_to_display(
+                    defaults.get(CONF_COMFORT_TEMP_MAX, DEFAULT_COMFORT_TEMP_MAX), unit
+                ),
+            ): _temperature_number_selector(unit),
             vol.Required(
                 CONF_COMFORT_RH_MIN,
                 default=defaults.get(CONF_COMFORT_RH_MIN, DEFAULT_COMFORT_RH_MIN),
@@ -281,8 +296,13 @@ def _global_schema(defaults: Mapping[str, Any] | None = None) -> vol.Schema:
     )
 
 
-def _device_schema(defaults: Mapping[str, Any] | None = None) -> vol.Schema:
-    defaults = defaults or {}
+def _device_schema(
+    defaults: Mapping[str, Any] | None = None,
+    unit: str = UnitOfTemperature.CELSIUS,
+) -> vol.Schema:
+    """Return the area form; defaults are stored values, in Celsius."""
+
+    defaults = _displayed_temperatures(defaults or {}, unit)
     schema: dict[Any, Any] = {}
     if CONF_NAME not in defaults:
         schema[vol.Required(CONF_NAME)] = str
@@ -318,10 +338,10 @@ def _device_schema(defaults: Mapping[str, Any] | None = None) -> vol.Schema:
                 default=defaults.get(CONF_DOOR_WINDOW_ENTITIES, []),
             ): _entity_selector("binary_sensor", ["door", "opening", "window"]),
             _optional_number(CONF_COMFORT_TEMP_MIN, defaults): (
-                _temperature_number_selector()
+                _temperature_number_selector(unit)
             ),
             _optional_number(CONF_COMFORT_TEMP_MAX, defaults): (
-                _temperature_number_selector()
+                _temperature_number_selector(unit)
             ),
             _optional_number(CONF_COMFORT_RH_MIN, defaults): (
                 _humidity_number_selector()
@@ -372,14 +392,64 @@ def _entity_selector(
     )
 
 
-def _temperature_number_selector() -> selector.NumberSelector:
+def _temperature_unit(hass: HomeAssistant) -> str:
+    """Return the temperature unit the user sees: the unit system's."""
+
+    return hass.config.units.temperature_unit
+
+
+def _celsius_to_display(value: Any, unit: str) -> float:
+    """Convert a stored Celsius value to the unit the form shows."""
+
+    return round(
+        TemperatureConverter.convert(float(value), UnitOfTemperature.CELSIUS, unit), 1
+    )
+
+
+def _display_to_celsius(value: Any, unit: str) -> float:
+    """Convert a value typed in the form's unit to Celsius for storage.
+
+    Two decimals keep a Fahrenheit round trip stable: 68 F stores as 20.0 C
+    and shows as 68.0 F again.
+    """
+
+    return round(
+        TemperatureConverter.convert(float(value), unit, UnitOfTemperature.CELSIUS), 2
+    )
+
+
+def _displayed_temperatures(values: Mapping[str, Any], unit: str) -> dict[str, Any]:
+    """Return stored values with the comfort temperatures in the form's unit."""
+
+    shown = dict(values)
+    for key in (CONF_COMFORT_TEMP_MIN, CONF_COMFORT_TEMP_MAX):
+        if shown.get(key) is not None:
+            shown[key] = _celsius_to_display(shown[key], unit)
+    return shown
+
+
+def _stored_temperatures(values: Mapping[str, Any], unit: str) -> dict[str, Any]:
+    """Return form input with the comfort temperatures converted to Celsius.
+
+    Used to redisplay a rejected form: the schema builders take stored
+    values, so typed input goes back through Celsius before being shown.
+    """
+
+    stored = dict(values)
+    for key in (CONF_COMFORT_TEMP_MIN, CONF_COMFORT_TEMP_MAX):
+        if stored.get(key) not in (None, ""):
+            stored[key] = _display_to_celsius(stored[key], unit)
+    return stored
+
+
+def _temperature_number_selector(unit: str) -> selector.NumberSelector:
     return selector.NumberSelector(
         selector.NumberSelectorConfig(
-            min=-30,
-            max=50,
-            step=0.5,
+            min=_celsius_to_display(-30, unit),
+            max=_celsius_to_display(50, unit),
+            step=0.5 if unit == UnitOfTemperature.CELSIUS else 0.1,
             mode=selector.NumberSelectorMode.BOX,
-            unit_of_measurement="°C",
+            unit_of_measurement=unit,
         )
     )
 
@@ -408,7 +478,9 @@ def _co2_number_selector() -> selector.NumberSelector:
     )
 
 
-def _global_options(user_input: Mapping[str, Any]) -> dict[str, Any]:
+def _global_options(
+    user_input: Mapping[str, Any], unit: str = UnitOfTemperature.CELSIUS
+) -> dict[str, Any]:
     return {
         CONF_OUTDOOR_TEMP_ENTITIES: _entity_ids(
             user_input.get(CONF_OUTDOOR_TEMP_ENTITIES)
@@ -419,8 +491,12 @@ def _global_options(user_input: Mapping[str, Any]) -> dict[str, Any]:
         CONF_OUTDOOR_CO2_ENTITIES: _entity_ids(
             user_input.get(CONF_OUTDOOR_CO2_ENTITIES)
         ),
-        CONF_COMFORT_TEMP_MIN: user_input[CONF_COMFORT_TEMP_MIN],
-        CONF_COMFORT_TEMP_MAX: user_input[CONF_COMFORT_TEMP_MAX],
+        CONF_COMFORT_TEMP_MIN: _display_to_celsius(
+            user_input[CONF_COMFORT_TEMP_MIN], unit
+        ),
+        CONF_COMFORT_TEMP_MAX: _display_to_celsius(
+            user_input[CONF_COMFORT_TEMP_MAX], unit
+        ),
         CONF_COMFORT_RH_MIN: user_input[CONF_COMFORT_RH_MIN],
         CONF_COMFORT_RH_MAX: user_input[CONF_COMFORT_RH_MAX],
         CONF_COMFORT_CO2_MIN: user_input[CONF_COMFORT_CO2_MIN],
@@ -429,8 +505,10 @@ def _global_options(user_input: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
-def _device_options(user_input: Mapping[str, Any]) -> dict[str, Any]:
-    options = {
+def _device_options(
+    user_input: Mapping[str, Any], unit: str = UnitOfTemperature.CELSIUS
+) -> dict[str, Any]:
+    options: dict[str, Any] = {
         CONF_INDOOR_TEMP_ENTITIES: _entity_ids(
             user_input.get(CONF_INDOOR_TEMP_ENTITIES)
         ),
@@ -462,8 +540,11 @@ def _device_options(user_input: Mapping[str, Any]) -> dict[str, Any]:
         CONF_PRIORITY,
     ):
         value = user_input.get(key)
-        if value not in (None, ""):
-            options[key] = value
+        if value in (None, ""):
+            continue
+        if key in (CONF_COMFORT_TEMP_MIN, CONF_COMFORT_TEMP_MAX):
+            value = _display_to_celsius(value, unit)
+        options[key] = value
 
     return options
 

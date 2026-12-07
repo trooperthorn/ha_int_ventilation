@@ -15,6 +15,14 @@ CONF_GLOBAL = "global"
 CONF_DEVICE = "device"
 
 GLOBAL_OUTDOOR_DEVICE_ID = "ventilation_assistant_global"
+GLOBAL_OUTDOOR_DEVICE_TRANSLATION_KEY = "outdoor"
+
+# Entity IDs suggested for the global outdoor sensors the first time they are
+# registered. Home Assistant keeps whatever entity ID the registry holds after
+# that, so a user rename wins and these constants go stale. Nothing may look a
+# sensor up by these values: per-area devices read the global coordinator
+# object directly, and anything that needs the current entity ID must resolve
+# it from the unique ID through the entity registry.
 GLOBAL_OUTDOOR_TEMP_ENTITY_ID = (
     "sensor.ventilation_assistant_global_outdoor_temperature"
 )
@@ -27,6 +35,9 @@ GLOBAL_OUTDOOR_ABSOLUTE_HUMIDITY_ENTITY_ID = (
 GLOBAL_OUTDOOR_CO2_ENTITY_ID = (
     "sensor.ventilation_assistant_global_outdoor_carbon_dioxide"
 )
+GLOBAL_OUTDOOR_DEW_POINT_ENTITY_ID = (
+    "sensor.ventilation_assistant_global_outdoor_dew_point"
+)
 
 CONF_INDOOR_TEMP_ENTITIES = "indoor_temp_entities"
 CONF_INDOOR_HUMIDITY_ENTITIES = "indoor_humidity_entities"
@@ -35,6 +46,20 @@ CONF_OUTDOOR_TEMP_ENTITIES = "outdoor_temp_entities"
 CONF_OUTDOOR_HUMIDITY_ENTITIES = "outdoor_humidity_entities"
 CONF_OUTDOOR_CO2_ENTITIES = "outdoor_co2_entities"
 CONF_DOOR_WINDOW_ENTITIES = "door_window_entities"
+
+# Every option that stores a list of source entity IDs. Renames are followed
+# for exactly these keys, and the missing-source repair checks exactly these.
+SOURCE_ENTITY_KEYS = (
+    CONF_INDOOR_TEMP_ENTITIES,
+    CONF_INDOOR_HUMIDITY_ENTITIES,
+    CONF_INDOOR_CO2_ENTITIES,
+    CONF_OUTDOOR_TEMP_ENTITIES,
+    CONF_OUTDOOR_HUMIDITY_ENTITIES,
+    CONF_OUTDOOR_CO2_ENTITIES,
+    CONF_DOOR_WINDOW_ENTITIES,
+)
+
+ISSUE_MISSING_SOURCES = "missing_source_entities"
 
 CONF_COMFORT_TEMP_MIN = "comfort_temp_min"
 CONF_COMFORT_TEMP_MAX = "comfort_temp_max"

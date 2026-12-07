@@ -1,39 +1,32 @@
 from __future__ import annotations
 
-import importlib.util
-import pathlib
-import sys
-import types
 import unittest
 
-PACKAGE = "custom_components.ventilation_assistant"
-ROOT = pathlib.Path(__file__).parents[1] / "custom_components" / "ventilation_assistant"
-
-package = types.ModuleType(PACKAGE)
-package.__path__ = [str(ROOT)]
-sys.modules[PACKAGE] = package
-
-for module_name in ("const", "calculations"):
-    spec = importlib.util.spec_from_file_location(
-        f"{PACKAGE}.{module_name}", ROOT / f"{module_name}.py"
-    )
-    assert spec is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[f"{PACKAGE}.{module_name}"] = module
-    assert spec.loader is not None
-    spec.loader.exec_module(module)
-
-from custom_components.ventilation_assistant.calculations import (  # noqa: E402
+from custom_components.ventilation_assistant.calculations import (
     ComfortSettings,
     absolute_humidity,
+    dew_point,
     relative_humidity,
     ventilation_advice,
     ventilation_advices,
 )
-from custom_components.ventilation_assistant.const import Advice, Priority  # noqa: E402
+from custom_components.ventilation_assistant.const import Advice, Priority
 
 
 class CalculationTests(unittest.TestCase):
+    def test_dew_point_matches_reference_values(self) -> None:
+        # Dew point tables give about 9.3 C for 20 C air at 50 percent RH, and
+        # saturated air has its dew point at the air temperature.
+        self.assertEqual(dew_point(20.0, 50.0), 9.27)
+        self.assertEqual(dew_point(13.4, 100.0), 13.4)
+
+    def test_dew_point_is_unavailable_without_inputs_or_at_zero_humidity(
+        self,
+    ) -> None:
+        self.assertIsNone(dew_point(None, 50.0))
+        self.assertIsNone(dew_point(20.0, None))
+        self.assertIsNone(dew_point(20.0, 0.0))
+
     def test_absolute_humidity_round_trip(self) -> None:
         absolute = absolute_humidity(20.0, 50.0)
 

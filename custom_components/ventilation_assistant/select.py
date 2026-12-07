@@ -6,18 +6,20 @@ from typing import TYPE_CHECKING
 
 from homeassistant.components.select import SelectEntity
 from homeassistant.const import EntityCategory
-from homeassistant.core import HomeAssistant, callback
 
 if TYPE_CHECKING:
     from homeassistant.config_entries import ConfigEntry
+    from homeassistant.core import HomeAssistant
     from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import (
     VentilationCoordinator,
     async_update_device_options,
+    config_subentry_id_for,
     device_coordinators_for_entry,
 )
-from .const import CONF_GLOBAL, CONF_KIND, CONF_PRIORITY, DOMAIN, Priority
+from .const import CONF_GLOBAL, CONF_KIND, CONF_PRIORITY, Priority
+from .entity import VentilationEntity
 
 
 async def async_setup_entry(
@@ -28,46 +30,24 @@ async def async_setup_entry(
     """Set up Ventilation Assistant selects."""
 
     for coordinator in device_coordinators_for_entry(hass, entry):
-        kwargs = (
-            {"config_subentry_id": coordinator.device_id}
-            if entry.data[CONF_KIND] == CONF_GLOBAL
-            else {}
+        async_add_entities(
+            [VentilationPrioritySelect(entry, coordinator)],
+            config_subentry_id=config_subentry_id_for(entry, coordinator),
         )
-        async_add_entities([VentilationPrioritySelect(entry, coordinator)], **kwargs)
 
 
-class VentilationPrioritySelect(SelectEntity):
+class VentilationPrioritySelect(VentilationEntity, SelectEntity):
     """Priority selector for Ventilation Assistant advice."""
 
     _attr_entity_category = EntityCategory.CONFIG
-    _attr_has_entity_name = True
     _attr_translation_key = "priority"
 
     def __init__(self, entry: ConfigEntry, coordinator: VentilationCoordinator) -> None:
         """Initialize the select."""
 
+        super().__init__(coordinator, "priority")
         self._entry = entry
-        self.coordinator = coordinator
         self._attr_options = [priority.value for priority in Priority]
-        self._attr_unique_id = f"{coordinator.device_id}_priority"
-        self._attr_device_info = {
-            "identifiers": {(DOMAIN, coordinator.device_id)},
-            "name": coordinator.device_name,
-            "manufacturer": "Ventilation Assistant",
-        }
-
-    async def async_added_to_hass(self) -> None:
-        """Subscribe to coordinator updates."""
-
-        self.async_on_remove(
-            self.coordinator.async_add_listener(self._async_coordinator_updated)
-        )
-
-    @callback
-    def _async_coordinator_updated(self) -> None:
-        """Write the latest state."""
-
-        self.async_write_ha_state()
 
     @property
     def current_option(self) -> str:
