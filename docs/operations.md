@@ -24,7 +24,7 @@ Change these together, in one commit:
 
 ## Validation
 
-`.github/workflows/validate.yml` runs hassfest and the HACS action on every push and weekly. Both pull floating container images, so the SHA pins only freeze the action wrappers. On branches other than `main`, the HACS license check is skipped because HACS reads license metadata from the default branch. Topics are skipped everywhere because they are a repository setting.
+`.github/workflows/validate.yml` runs hassfest and the HACS action on every pull request, on every push to `main`, and weekly. Both pull floating container images, so the SHA pins only freeze the action wrappers. On branches other than `main`, the HACS license check is skipped because HACS reads license metadata from the default branch. Topics are skipped everywhere because they are a repository setting.
 
 ## Versions
 
